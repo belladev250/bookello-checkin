@@ -2063,3 +2063,172 @@ export const sendMoveOutInstructions = onCall({ secrets: ["POSTMARK_API_TOKEN"],
     throw new Error(`Failed to send move out instructions email: ${error.message}`);
   }
 });
+
+
+// ====================
+// 13. VISITOR ACCESS EMAIL & CRM SYNC
+// ====================
+export const onVisitorCreated = onDocumentCreated(
+  { document: 'Visitors/{visitorId}', secrets: ["POSTMARK_API_TOKEN"], memory: "128Mi", maxInstances: 10 },
+  async (event) => {
+    const snapshot = event.data;
+    if (!snapshot) return;
+
+    const visitorData = snapshot.data();
+    const visitorId = event.params.visitorId;
+
+    try {
+      // 1. Fetch Hotel details for context
+      const hotelDoc = await db.collection('Hotels').doc(visitorData.hotelId).get();
+      const hotelData = hotelDoc.data() || {};
+      
+      // 2. Send Visitor Access Email
+      await getPostmarkClient().sendEmail({
+        From: 'checkin@bookello.life',
+        To: visitorData.email,
+        Subject: `Visitor Access Pass - ${hotelData.name || 'Property'}`,
+        HtmlBody: `
+          <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; border: 1px solid #e2e8f0; border-radius: 12px; overflow: hidden;">
+            <div style="background: #1e40af; color: white; padding: 24px; text-align: center;">
+              <h1 style="margin: 0; font-size: 24px;">Visitor Access Pass</h1>
+              <p style="margin: 4px 0 0; opacity: 0.9;">Bookello Visitor System</p>
+            </div>
+            <div style="padding: 24px; background: #ffffff;">
+              <p>Hello <strong>${visitorData.fullName}</strong>,</p>
+              <p>Your access pass to visit <strong>${visitorData.visitingPerson}</strong> has been created.</p>
+              
+              <div style="background: #f8fafc; border-radius: 8px; padding: 20px; margin: 20px 0; border: 1px dashed #cbd5e1; text-align: center;">
+                <div style="font-size: 14px; color: #64748b; margin-bottom: 8px;">ACCESS CODE</div>
+                <div style="font-size: 32px; font-weight: bold; color: #1e40af; letter-spacing: 4px;">${visitorId.substring(0, 6).toUpperCase()}</div>
+                <div style="font-size: 12px; color: #94a3b8; margin-top: 8px;">Show this code or scan your QR at reception</div>
+              </div>
+
+              <div style="space-y: 12px; margin-bottom: 24px;">
+                <div style="display: flex; margin-bottom: 8px;">
+                  <span style="font-weight: bold; width: 120px; color: #475569;">Property:</span>
+                  <span>${hotelData.name || 'The Residence'}</span>
+                </div>
+                <div style="display: flex; margin-bottom: 8px;">
+                  <span style="font-weight: bold; width: 120px; color: #475569;">Address:</span>
+                  <span>${hotelData.address || 'Kigali, Rwanda'}</span>
+                </div>
+                <div style="display: flex; margin-bottom: 8px;">
+                  <span style="font-weight: bold; width: 120px; color: #475569;">Unit/Room:</span>
+                  <span>${visitorData.apartmentRoom}</span>
+                </div>
+                <div style="display: flex; margin-bottom: 8px;">
+                  <span style="font-weight: bold; width: 120px; color: #475569;">Visit Time:</span>
+                  <span>${new Date(visitorData.visitDateTime).toLocaleString()}</span>
+                </div>
+                <div style="display: flex;">
+                  <span style="font-weight: bold; width: 120px; color: #475569;">Expires:</span>
+                  <span style="color: #dc2626;">${new Date(visitorData.expiryDateTime).toLocaleString()}</span>
+                </div>
+              </div>
+
+              <div style="background: #eff6ff; padding: 16px; border-radius: 8px; font-size: 14px; border-left: 4px solid #3b82f6;">
+                <strong>Access Instructions:</strong><br>
+                Please present this pass at the reception upon arrival. Security will verify your ID and scan your code.
+              </div>
+            </div>
+            <div style="padding: 16px; background: #f8fafc; border-top: 1px solid #e2e8f0; text-align: center; font-size: 12px; color: #64748b;">
+              Reception Contact: ${hotelData.phone || '+250 ...'}<br>
+              Powered by Bookello
+            </div>
+          </div>
+        `,
+        TextBody: `Visitor Access Pass for ${visitorData.fullName}. Visiting ${visitorData.visitingPerson} at ${hotelData.name}. Access Code: ${visitorId.substring(0, 6).toUpperCase()}. Valid until ${new Date(visitorData.expiryDateTime).toLocaleString()}.`,
+        MessageStream: 'outbound'
+      });
+
+      // 3. CRM Integration: Save Visitor as Contact
+      const contactData = {
+        name: visitorData.fullName,
+        email: visitorData.email,
+        phone: visitorData.phone,
+        propertyVisited: hotelData.name || 'Unknown',
+        apartmentRoom: visitorData.apartmentRoom,
+        lastVisitDate: visitorData.visitDateTime,
+        visitorType: visitorData.visitorType || 'guest',
+        hotelId: visitorData.hotelId,
+        updatedAt: new Date()
+      };
+
+      // Search for existing contact by email
+      const contactsRef = db.collection('Contacts');
+      const existingContact = await contactsRef.where('email', '==', visitorData.email).limit(1).get();
+
+      if (!existingContact.empty) {
+        await existingContact.docs[0].ref.update(contactData);
+      } else {
+        await contactsRef.add({
+          ...contactData,
+          createdAt: new Date()
+        });
+      }
+
+      console.log(`✅ Visitor ${visitorId} processed: Email sent and CRM synced.`);
+    } catch (error) {
+      console.error('❌ Error processing new visitor:', error);
+      await db.collection('emailErrors').add({
+        visitorId,
+        type: 'visitor_access',
+        error: error.message,
+        timestamp: new Date()
+      });
+    }
+  }
+);
+
+
+// 14. VISITOR POST-VISIT MARKETING
+export const onVisitorStatusUpdated = onDocumentUpdated(
+  { document: 'Visitors/{visitorId}', secrets: ["POSTMARK_API_TOKEN"], memory: "128Mi", maxInstances: 10 },
+  async (event) => {
+    const beforeData = event.data.before.data();
+    const afterData = event.data.after.data();
+    const visitorId = event.params.visitorId;
+
+    // Only trigger when status changes to 'left'
+    if (beforeData.status !== 'left' && afterData.status === 'left') {
+      try {
+        const hotelDoc = await db.collection('Hotels').doc(afterData.hotelId).get();
+        const hotelData = hotelDoc.data() || {};
+
+        await getPostmarkClient().sendEmail({
+          From: 'checkin@bookello.life',
+          To: afterData.email,
+          Subject: `Thank you for visiting ${hotelData.name}!`,
+          HtmlBody: `
+            <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; border: 1px solid #e2e8f0; border-radius: 12px; overflow: hidden;">
+              <div style="background: linear-gradient(135deg, #1e40af 0%, #3b82f6 100%); color: white; padding: 32px; text-align: center;">
+                <h1 style="margin: 0; font-size: 28px;">Hope you enjoyed your visit!</h1>
+              </div>
+              <div style="padding: 32px; text-align: center;">
+                <p style="font-size: 18px; color: #1e293b;">Thank you, <strong>${afterData.fullName}</strong>!</p>
+                <p>We hope you had a great time visiting <strong>${hotelData.name}</strong>.</p>
+                
+                <div style="background: #f1f5f9; padding: 24px; border-radius: 12px; margin: 32px 0;">
+                  <h3 style="color: #1e40af; margin-top: 0;">Plan your own stay?</h3>
+                  <p style="font-size: 15px;">Loved the property? Use the code <strong>VISITOR10</strong> for <strong>10% OFF</strong> your first booking with us!</p>
+                  <a href="https://bookello.life/stays" style="display: inline-block; background: #1e40af; color: white; padding: 12px 24px; text-decoration: none; border-radius: 8px; font-weight: bold; margin-top: 12px;">Book Your Stay</a>
+                </div>
+
+                <div style="margin-top: 32px; padding-top: 24px; border-top: 1px solid #e2e8f0; font-size: 14px; color: #64748b;">
+                  Join us at our restaurant or bar for exclusive events! Check out our latest promotions.<br>
+                  <a href="https://bookello.life/events" style="color: #3b82f6; text-decoration: none;">View Events & Offers</a>
+                </div>
+              </div>
+            </div>
+          `,
+          TextBody: `Thank you for visiting ${hotelData.name}. Get 10% off your own stay with code VISITOR10. Book now: https://bookello.life/stays`,
+          MessageStream: 'outbound'
+        });
+
+        console.log(`✅ Post-visit marketing email sent to visitor ${visitorId}`);
+      } catch (error) {
+        console.error('❌ Error sending visitor marketing email:', error);
+      }
+    }
+  }
+);

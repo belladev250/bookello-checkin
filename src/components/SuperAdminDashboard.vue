@@ -20,6 +20,14 @@
       </div>
       <nav class="p-4 space-y-2">
         <a 
+          href="#monitoring"
+          class="block px-4 py-2 rounded hover:bg-blue-700 transition"
+          :class="{ 'bg-blue-700': $route.hash === '#monitoring' }"
+          @click="mobileSidebarOpen = false"
+        >
+          Monitoring Board
+        </a>
+        <a 
           href="#dashboard"
           class="block px-4 py-2 rounded hover:bg-blue-700 transition"
           :class="{ 'bg-blue-700': $route.hash === '#dashboard' }"
@@ -44,6 +52,24 @@
         Email Management
          </a>
 
+        <a 
+          href="#calendar"
+          class="block px-4 py-2 rounded hover:bg-blue-700 transition"
+          :class="{ 'bg-blue-700': $route.hash === '#calendar' }"
+          @click="mobileSidebarOpen = false"
+        >
+          Availability Calendar
+        </a>
+
+        <a 
+          href="#room-management"
+          class="block px-4 py-2 rounded hover:bg-blue-700 transition"
+          :class="{ 'bg-blue-700': $route.hash === '#room-management' }"
+          @click="mobileSidebarOpen = false"
+        >
+          Room Management
+        </a>
+
         <button 
           @click="logout"
           class="block px-4 py-2 rounded hover:bg-blue-700 transition flex items-center w-full"
@@ -65,6 +91,137 @@
 
     <!-- Main Content -->
     <div class="lg:ml-64 p-4 md:p-8">
+      <!-- Summary Cards (Visible on Dashboard and Monitoring) -->
+      <div v-if="!$route.hash || $route.hash === '#dashboard' || $route.hash === '#monitoring'" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-8">
+        <div class="bg-white p-4 rounded-xl shadow-sm border-l-4 border-green-500">
+          <div class="text-xs text-gray-500 font-bold uppercase tracking-wider">Available Rooms</div>
+          <div class="text-2xl font-bold text-gray-800">{{ roomCounts.available }}</div>
+        </div>
+        <div class="bg-white p-4 rounded-xl shadow-sm border-l-4 border-red-500">
+          <div class="text-xs text-gray-500 font-bold uppercase tracking-wider">Occupied</div>
+          <div class="text-2xl font-bold text-gray-800">{{ roomCounts.occupied }}</div>
+        </div>
+        <div class="bg-white p-4 rounded-xl shadow-sm border-l-4 border-yellow-500">
+          <div class="text-xs text-gray-500 font-bold uppercase tracking-wider">Cleaning</div>
+          <div class="text-2xl font-bold text-gray-800">{{ roomCounts.cleaning }}</div>
+        </div>
+        <div class="bg-white p-4 rounded-xl shadow-sm border-l-4 border-blue-500">
+          <div class="text-xs text-gray-500 font-bold uppercase tracking-wider">Total Check-ins</div>
+          <div class="text-2xl font-bold text-gray-800">{{ guests.length }}</div>
+        </div>
+      </div>
+
+      <!-- Monitoring Board View -->
+      <div v-if="$route.hash === '#monitoring'">
+        <div class="flex flex-col md:flex-row justify-between items-start md:items-center mb-6 md:mb-8 gap-4">
+          <h2 class="text-2xl font-bold">Live Monitoring Board</h2>
+          <div class="flex items-center gap-3">
+            <select v-if="!isPropertyLocked" v-model="roomHotelFilter" class="border rounded px-3 py-2 text-sm bg-white">
+              <option value="all">All Hotels</option>
+              <option v-for="hotel in hotels" :key="hotel.id" :value="hotel.id">{{ hotel.name }}</option>
+            </select>
+            <div v-else class="text-sm font-bold text-blue-900 bg-blue-50 px-3 py-2 rounded">
+              {{ getHotelNameById(roomHotelFilter) }}
+            </div>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
+          <div v-for="room in filteredRooms" :key="room.id" 
+            class="bg-white rounded-xl shadow-sm overflow-hidden border-t-4 transition-all hover:shadow-md"
+            :class="{
+              'border-green-500': room.status === 'available',
+              'border-red-500': room.status === 'occupied',
+              'border-yellow-500': room.status === 'cleaning',
+              'border-gray-500': room.status === 'out_of_service'
+            }"
+          >
+            <div class="p-4">
+              <div class="flex justify-between items-start mb-2">
+                <div>
+                  <h3 class="text-lg font-bold text-gray-900">{{ room.name }}</h3>
+                  <p class="text-[10px] text-gray-500 uppercase">{{ getHotelNameById(room.hotelId) }}</p>
+                </div>
+                <span class="px-2 py-0.5 rounded text-[10px] font-bold uppercase"
+                  :class="{
+                    'bg-green-100 text-green-800': room.status === 'available',
+                    'bg-red-100 text-red-800': room.status === 'occupied',
+                    'bg-yellow-100 text-yellow-800': room.status === 'cleaning',
+                    'bg-gray-100 text-gray-800': room.status === 'out_of_service'
+                  }"
+                >
+                  {{ room.status.replace('_', ' ') }}
+                </span>
+              </div>
+
+              <div v-if="room.status === 'occupied'" class="mt-4 p-3 bg-red-50 rounded-lg text-xs">
+                <p class="text-[10px] text-red-600 font-bold uppercase mb-1">Guest Info</p>
+                <p class="font-semibold text-gray-800">{{ room.currentGuestName || 'Active Stay' }}</p>
+                <button @click="quickCheckOutAdmin(room)" class="mt-2 text-red-700 hover:underline font-bold uppercase text-[10px]">Release Room</button>
+              </div>
+              
+              <div v-else-if="room.status === 'cleaning'" class="mt-4 p-3 bg-yellow-50 rounded-lg text-center text-xs">
+                <p class="text-yellow-800 font-medium mb-2">Needs Preparation</p>
+                <button @click="updateRoomStatusAdmin(room.id, 'available')" class="bg-yellow-600 text-white px-3 py-1 rounded font-bold w-full uppercase text-[10px]">Mark Available</button>
+              </div>
+
+              <div v-else class="mt-4 h-20 flex items-center justify-center border-2 border-dashed border-gray-100 rounded-lg text-gray-400 text-[10px]">
+                Ready for Assignment
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Availability Calendar View -->
+      <div v-if="$route.hash === '#calendar'" class="bg-white rounded-xl shadow-sm p-6 overflow-hidden">
+        <div class="flex flex-col md:flex-row justify-between items-start md:items-center mb-6 gap-4">
+          <h2 class="text-2xl font-bold">Availability Calendar</h2>
+          <div class="flex gap-2">
+            <button @click="adjustCalendarDate(-7)" class="p-2 border rounded hover:bg-gray-50 bg-white shadow-sm">&larr; Prev Week</button>
+            <div class="px-4 py-2 bg-blue-50 text-blue-800 font-bold rounded border border-blue-100">
+              {{ calendarStartDate.toLocaleDateString('en-US', { month: 'long', year: 'numeric' }) }}
+            </div>
+            <button @click="adjustCalendarDate(7)" class="p-2 border rounded hover:bg-gray-50 bg-white shadow-sm">Next Week &rarr;</button>
+          </div>
+        </div>
+
+        <div class="overflow-x-auto">
+          <div class="min-w-[800px]">
+            <!-- Calendar Header -->
+            <div class="grid grid-cols-8 border-b border-gray-200">
+              <div class="p-3 bg-gray-50 font-bold text-xs text-gray-400 uppercase">Room</div>
+              <div v-for="date in calendarDates" :key="date.toISOString()" class="p-3 text-center border-l bg-gray-50">
+                <div class="text-[10px] font-bold text-gray-400 uppercase">{{ date.toLocaleDateString('en-US', { weekday: 'short' }) }}</div>
+                <div class="text-sm font-bold" :class="{'text-blue-600': isToday(date)}">{{ date.getDate() }}</div>
+              </div>
+            </div>
+
+            <!-- Calendar Rows -->
+            <div v-for="room in filteredRooms" :key="room.id" class="grid grid-cols-8 border-b border-gray-100 hover:bg-gray-50 transition-colors">
+              <div class="p-4 border-r bg-white font-medium">
+                <div class="text-sm text-gray-900 font-bold">{{ room.name }}</div>
+                <div class="text-[10px] text-gray-400 uppercase tracking-widest">{{ room.type }}</div>
+              </div>
+              <div v-for="date in calendarDates" :key="date.toISOString()" class="relative h-16 border-l group">
+                <!-- Conflict check / Booking Indicator -->
+                <div v-if="getBookingForDate(room.id, date)" 
+                  class="absolute inset-1 rounded-md p-1 text-[9px] overflow-hidden leading-snug cursor-pointer transition-transform hover:scale-105 z-10"
+                  :class="getBookingColor(getBookingForDate(room.id, date))"
+                >
+                  <div class="font-black uppercase truncate">{{ getBookingForDate(room.id, date).guestName }}</div>
+                  <div class="opacity-75 truncate" v-if="isBookingStart(getBookingForDate(room.id, date), date)">ARR: {{ formatTime(getBookingForDate(room.id, date).checkInDate) }}</div>
+                </div>
+                <!-- Empty date hover state -->
+                <div v-else class="absolute inset-0 opacity-0 group-hover:opacity-100 flex items-center justify-center bg-blue-50/50 transition-opacity pointer-events-none">
+                  <span class="text-[10px] font-bold text-blue-400 uppercase">Available</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
       <!-- Dashboard View -->
       <div v-if="!$route.hash || $route.hash === '#dashboard'">
         <!-- Header -->
@@ -177,10 +334,10 @@
       {{ guest.nationality  }}
      </td>
      <td class="px-4 py-4 whitespace-nowrap text-sm text-gray-500">
-      {{ formatDate(guest.checkInDate) }}
+      {{ formatDateAdmin(guest.checkInDate) }}
     </td>
      <td class="px-4 py-4 whitespace-nowrap text-sm text-gray-500">
-    {{ formatDate(guest.checkOutDate) }}
+    {{ formatDateAdmin(guest.checkOutDate) }}
     </td>
     <td class="px-4 py-4 whitespace-nowrap text-sm text-gray-500">
       {{ guest.source }}
@@ -358,7 +515,7 @@
                   <td class="px-4 py-4 whitespace-nowrap text-sm text-gray-500">
                     <div v-if="staff.hotelIds && staff.hotelIds.length > 0">
                       <span class="px-4 py-4 whitespace-nowrap text-sm text-gray-500">
-                        {{ getHotelName(staff.hotelIds || staff.hotelId) }}
+                        {{ getHotelNameById(staff.hotelIds || staff.hotelId) }}
                       </span>
                     </div>
                   </td>
@@ -373,12 +530,195 @@
                 </tr>
               </tbody>
             </table>
+        </div>
+      </div>
+
+      <!-- Empty State -->
+        <div v-if="staffList.length === 0" class="bg-white shadow rounded-lg p-8 text-center mt-6">
+          <p class="text-gray-500">No staff members found</p>
+        </div>
+      </div>
+
+      <!-- Room Management View -->
+      <div v-if="$route.hash === '#room-management'">
+        <div class="flex flex-col md:flex-row justify-between items-start md:items-center mb-6 md:mb-8 gap-4">
+          <h2 class="text-2xl font-bold">Room Management</h2>
+          <button 
+            @click="showRoomModal = true"
+            class="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded shadow-sm flex items-center"
+          >
+            <svg class="w-5 h-5 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 6v6m0 0v6m0-6h6m-6 0H6"/>
+            </svg>
+            Add New Room
+          </button>
+        </div>
+
+        <!-- Room Filters -->
+        <div class="bg-white p-4 rounded-lg shadow mb-6">
+          <div class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4 items-end">
+            <div v-if="hotels.length > 1">
+              <label class="block text-sm font-medium text-gray-700 mb-1">Filter by Hotel</label>
+              <select v-if="!isPropertyLocked" v-model="roomHotelFilter" class="border rounded px-3 py-2 w-full text-sm">
+                <option value="all">All Hotels</option>
+                <option v-for="hotel in hotels" :key="hotel.id" :value="hotel.id">{{ hotel.name }}</option>
+              </select>
+              <div v-else class="text-sm font-bold text-blue-900 bg-blue-50 px-3 py-2 rounded">
+                {{ getHotelNameById(roomHotelFilter) }}
+              </div>
+            </div>
+            <div>
+              <label class="block text-sm font-medium text-gray-700 mb-1">Status</label>
+              <select v-model="roomStatusFilter" class="border rounded px-3 py-2 w-full text-sm">
+                <option value="all">All Status</option>
+                <option value="available">Available</option>
+                <option value="occupied">Occupied</option>
+                <option value="cleaning">Cleaning</option>
+                <option value="out_of_service">Out of Service</option>
+              </select>
+            </div>
+            <div class="lg:col-span-2">
+              <label class="block text-sm font-medium text-gray-700 mb-1">Search Rooms</label>
+              <input type="text" v-model="roomSearchQuery" placeholder="Room name..." class="border rounded px-3 py-2 w-full text-sm">
+            </div>
+          </div>
+        </div>
+
+        <!-- Rooms Table -->
+        <div class="bg-white rounded-lg shadow overflow-hidden">
+          <div class="overflow-x-auto">
+            <table class="min-w-full divide-y divide-gray-200">
+              <thead class="bg-gray-50">
+                <tr>
+                  <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Room / Hotel</th>
+                  <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Type / Capacity</th>
+                  <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Pricing</th>
+                  <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Status</th>
+                  <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Actions</th>
+                </tr>
+              </thead>
+              <tbody class="bg-white divide-y divide-gray-200">
+                <tr v-for="room in filteredRooms" :key="room.id">
+                  <td class="px-6 py-4">
+                    <div class="text-sm font-medium text-gray-900 flex items-center gap-2">
+                      {{ room.name }}
+                      <span v-if="room.isParent" class="bg-indigo-100 text-indigo-800 text-[10px] px-1.5 py-0.5 rounded-full font-bold">PARENT UNIT</span>
+                      <span v-if="room.parentId" class="bg-orange-100 text-orange-800 text-[10px] px-1.5 py-0.5 rounded-full font-bold">SUB-ROOM</span>
+                    </div>
+                    <div class="text-xs text-gray-500">{{ getHotelNameById(room.hotelId) }}</div>
+                    <div v-if="room.parentId" class="text-[10px] text-orange-600 font-medium">Part of: {{ getRoomNameById(room.parentId) }}</div>
+                  </td>
+                  <td class="px-6 py-4 text-sm text-gray-500">
+                    <div class="capitalize">{{ room.type }}</div>
+                    <div class="text-xs">Capacity: {{ room.capacity }}</div>
+                  </td>
+                  <td class="px-6 py-4 text-sm text-gray-900">
+                    <div>Daily: {{ room.dailyPrice }} RWF</div>
+                    <div v-if="room.hourlyPrice" class="text-xs text-blue-600">Hourly: {{ room.hourlyPrice }} RWF</div>
+                  </td>
+                  <td class="px-6 py-4 text-sm">
+                    <span class="px-2 inline-flex text-xs leading-5 font-semibold rounded-full" 
+                      :class="{
+                        'bg-green-100 text-green-800': room.status === 'available',
+                        'bg-red-100 text-red-800': room.status === 'occupied',
+                        'bg-yellow-100 text-yellow-800': room.status === 'cleaning',
+                        'bg-gray-100 text-gray-800': room.status === 'out_of_service'
+                      }">
+                      {{ room.status.replace('_', ' ') }}
+                    </span>
+                  </td>
+                  <td class="px-6 py-4 text-sm font-medium">
+                    <div class="flex space-x-3">
+                      <button @click="updateRoomStatus(room.id, 'available')" class="text-green-600 hover:text-green-900">Available</button>
+                      <button @click="updateRoomStatus(room.id, 'cleaning')" class="text-yellow-600 hover:text-yellow-900">Cleaning</button>
+                      <button @click="deleteRoom(room.id)" class="text-red-600 hover:text-red-900">Delete</button>
+                    </div>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
           </div>
         </div>
 
         <!-- Empty State -->
-        <div v-if="staffList.length === 0" class="bg-white shadow rounded-lg p-8 text-center mt-6">
-          <p class="text-gray-500">No staff members found</p>
+        <div v-if="filteredRooms.length === 0" class="bg-white shadow rounded-lg p-8 text-center mt-6">
+          <p class="text-gray-500">No rooms found matching your filters</p>
+        </div>
+      </div>
+
+      <!-- Room Creation Modal -->
+      <div v-if="showRoomModal" class="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-4 z-50">
+        <div class="bg-white rounded-xl shadow-2xl max-w-2xl w-full max-h-[90vh] overflow-hidden flex flex-col">
+          <div class="p-6 border-b flex justify-between items-center bg-blue-50">
+            <h3 class="text-xl font-bold text-blue-900">Add New Room</h3>
+            <button @click="showRoomModal = false" class="text-gray-500 hover:text-gray-700 text-2xl">&times;</button>
+          </div>
+          
+          <div class="flex-1 overflow-y-auto p-6 space-y-4">
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div class="md:col-span-2" v-if="hotels.length > 1">
+                <label class="block text-sm font-semibold text-gray-700 mb-1">Select Hotel *</label>
+                <select v-model="newRoom.hotelId" class="w-full border rounded-lg px-3 py-2 focus:ring-2 focus:ring-blue-500 outline-none">
+                  <option value="" disabled>Select a property</option>
+                  <option v-for="hotel in hotels" :key="hotel.id" :value="hotel.id">{{ hotel.name }}</option>
+                </select>
+              </div>
+              <div>
+                <label class="block text-sm font-semibold text-gray-700 mb-1">Room Name/Number *</label>
+                <input v-model="newRoom.name" type="text" class="w-full border rounded-lg px-3 py-2 focus:ring-2 focus:ring-blue-500 outline-none" placeholder="e.g. Room 101">
+              </div>
+              <div>
+                <label class="block text-sm font-semibold text-gray-700 mb-1">Room Type</label>
+                <select v-model="newRoom.type" class="w-full border rounded-lg px-3 py-2 focus:ring-2 focus:ring-blue-500 outline-none">
+                  <option value="standard">Standard</option>
+                  <option value="deluxe">Deluxe</option>
+                  <option value="suite">Suite</option>
+                  <option value="studio">Studio</option>
+                </select>
+              </div>
+              <div>
+                <label class="block text-sm font-semibold text-gray-700 mb-1">Daily Price (RWF) *</label>
+                <input v-model.number="newRoom.dailyPrice" type="number" class="w-full border rounded-lg px-3 py-2 focus:ring-2 focus:ring-blue-500 outline-none" placeholder="0">
+              </div>
+              <div>
+                <label class="block text-sm font-semibold text-gray-700 mb-1">Hourly Price (RWF - Optional)</label>
+                <input v-model.number="newRoom.hourlyPrice" type="number" class="w-full border rounded-lg px-3 py-2 focus:ring-2 focus:ring-blue-500 outline-none" placeholder="0">
+              </div>
+              <div>
+                <label class="block text-sm font-semibold text-gray-700 mb-1">Capacity</label>
+                <input v-model.number="newRoom.capacity" type="number" class="w-full border rounded-lg px-3 py-2 focus:ring-2 focus:ring-blue-500 outline-none">
+              </div>
+              <div>
+                <label class="block text-sm font-semibold text-gray-700 mb-1">Initial Status</label>
+                <select v-model="newRoom.status" class="w-full border rounded-lg px-3 py-2 focus:ring-2 focus:ring-blue-500 outline-none">
+                  <option value="available">Available</option>
+                  <option value="cleaning">Needs Cleaning</option>
+                  <option value="out_of_service">Out of Service</option>
+                </select>
+              </div>
+              <div class="md:col-span-2 flex items-center gap-4 py-2 border-t border-b bg-gray-50 px-2 rounded">
+                <div class="flex items-center">
+                  <input v-model="newRoom.isParent" type="checkbox" id="isParent" class="w-4 h-4 text-blue-600 border-gray-300 rounded focus:ring-blue-500">
+                  <label for="isParent" class="ml-2 block text-sm font-semibold text-gray-700">Is this a Parent Unit? (e.g. Full Apartment)</label>
+                </div>
+              </div>
+              <div class="md:col-span-2" v-if="!newRoom.isParent">
+                <label class="block text-sm font-semibold text-gray-700 mb-1">Parent Unit (Optional - if this is a sub-room)</label>
+                <select v-model="newRoom.parentId" class="w-full border rounded-lg px-3 py-2 focus:ring-2 focus:ring-blue-500 outline-none">
+                  <option value="">No Parent (Individual Room)</option>
+                  <option v-for="parent in potentialParents" :key="parent.id" :value="parent.id">{{ parent.name }}</option>
+                </select>
+                <p class="text-[10px] text-gray-500 mt-1">Linking to a parent will block the parent unit when this room is occupied.</p>
+              </div>
+            </div>
+          </div>
+          
+          <div class="p-6 border-t flex gap-3 bg-gray-50">
+            <button @click="showRoomModal = false" class="flex-1 bg-white border border-gray-300 hover:bg-gray-50 text-gray-800 font-bold py-2 rounded-lg transition">Cancel</button>
+            <button @click="createRoom" :disabled="roomLoading" class="flex-1 bg-blue-600 hover:bg-blue-700 text-white font-bold py-2 rounded-lg transition disabled:opacity-50">
+              {{ roomLoading ? 'Creating...' : 'Create Room' }}
+            </button>
+          </div>
         </div>
       </div>
 
@@ -703,7 +1043,7 @@
                   </td>
                   <td class="px-4 py-3 text-sm text-gray-900">{{ guest.guestName }}</td>
                   <td class="px-4 py-3 text-sm text-gray-500">{{ guest.email }}</td>
-                  <td class="px-4 py-3 text-sm text-gray-500">{{ formatDate(guest.checkInDate) }}</td>
+                  <td class="px-4 py-3 text-sm text-gray-500">{{ formatDateAdmin(guest.checkInDate) }}</td>
                 </tr>
               </tbody>
             </table>
@@ -1115,7 +1455,7 @@ Or: customer1@example.com, customer2@example.com"
         <tbody class="bg-white divide-y divide-gray-200">
           <tr v-for="email in emailHistory" :key="email.id">
             <td class="px-4 py-4 whitespace-nowrap text-sm text-gray-500">
-              {{ formatDate(email.sentAt) }}
+              {{ formatDateAdmin(email.sentAt) }}
             </td>
             <td class="px-4 py-4 whitespace-nowrap">
               <div class="font-medium text-gray-900">{{ email.subject }}</div>
@@ -1159,14 +1499,13 @@ Or: customer1@example.com, customer2@example.com"
   <div v-if="emailHistory.length === 0" class="bg-white shadow rounded-lg p-8 text-center mt-6">
     <p class="text-gray-500">No email history found</p>
   </div>
- </div>
-
     </div>
   </div>
+</div>
 </template>
 
 <script setup>
-import { ref, computed, onMounted,nextTick } from 'vue'
+import { ref, computed, onMounted, nextTick, watch } from 'vue'
 import { createUserWithEmailAndPassword, deleteUser, getAuth, signOut} from 'firebase/auth'
 import { db, auth,functions } from '@/firebase'
 import { useRouter } from 'vue-router'
@@ -1177,6 +1516,8 @@ import {
 import { httpsCallable } from 'firebase/functions'
 
 // State
+const userRole = ref(null)
+const assignedHotelIds = ref([])
 
 const mobileSidebarOpen = ref(false)
 const guests = ref([])
@@ -1201,6 +1542,118 @@ const availableGuests = ref([])
 const allGuestsSelected = ref(false)
 const sendingEmail = ref(false)
 
+// Room Management State
+const rooms = ref([])
+const showRoomModal = ref(false)
+const roomLoading = ref(false)
+const roomSearchQuery = ref('')
+const roomStatusFilter = ref('all')
+const roomHotelFilter = ref('all')
+const isPropertyLocked = ref(false)
+
+onMounted(() => {
+  const urlParams = new URLSearchParams(window.location.search)
+  const lockedId = urlParams.get('hotelId')
+  if (lockedId) {
+    roomHotelFilter.value = lockedId
+    isPropertyLocked.value = true
+    newRoom.value.hotelId = lockedId // Auto-set for new rooms too
+  }
+})
+
+// Calendar Logic
+const calendarStartDate = ref(new Date())
+const calendarDates = computed(() => {
+  const dates = []
+  for (let i = 0; i < 7; i++) {
+    const d = new Date(calendarStartDate.value)
+    d.setDate(d.getDate() + i)
+    dates.push(d)
+  }
+  return dates
+})
+
+const adjustCalendarDate = (days) => {
+  const newDate = new Date(calendarStartDate.value)
+  newDate.setDate(newDate.getDate() + days)
+  calendarStartDate.value = newDate
+}
+
+const isToday = (date) => {
+  return new Date().toDateString() === date.toDateString()
+}
+
+const getBookingForDate = (roomId, date) => {
+  return guests.value.find(guest => {
+    if (guest.roomId !== roomId) return false
+    const start = new Date(guest.checkInDate)
+    const end = new Date(guest.checkOutDate)
+    const current = new Date(date)
+    current.setHours(12,0,0,0) // Midday check
+    return current >= start && current <= end
+  })
+}
+
+const isBookingStart = (booking, date) => {
+  return new Date(booking.checkInDate).toDateString() === date.toDateString()
+}
+
+const getBookingColor = (booking) => {
+  if (booking.status === 'pending') return 'bg-yellow-100 text-yellow-800 border border-yellow-200 shadow-sm'
+  if (booking.status === 'approved') return 'bg-blue-100 text-blue-800 border border-blue-200 shadow-sm'
+  return 'bg-green-100 text-green-800 border border-green-200 shadow-sm'
+}
+
+
+const formatTime = (date) => {
+  if (!date) return ''
+  const d = new Date(date)
+  if (isNaN(d.getTime())) return ''
+  return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+}
+const roomCounts = computed(() => {
+  return {
+    available: rooms.value.filter(r => r.status === 'available').length,
+    occupied: rooms.value.filter(r => r.status === 'occupied').length,
+    cleaning: rooms.value.filter(r => r.status === 'cleaning').length
+  }
+})
+
+const newRoom = ref({
+  name: '',
+  type: 'standard',
+  dailyPrice: 0,
+  hourlyPrice: 0,
+  capacity: 2,
+  status: 'available',
+  hotelId: '',
+  isParent: false,
+  parentId: ''
+})
+
+const potentialParents = computed(() => {
+  return rooms.value.filter(room => 
+    room.hotelId === newRoom.value.hotelId && 
+    room.isParent === true
+  )
+})
+
+const filteredRooms = computed(() => {
+  return rooms.value.filter(room => {
+    const hotelMatch = roomHotelFilter.value === 'all' || room.hotelId === roomHotelFilter.value
+    const statusMatch = roomStatusFilter.value === 'all' || room.status === roomStatusFilter.value
+    const searchMatch = !roomSearchQuery.value || room.name.toLowerCase().includes(roomSearchQuery.value.toLowerCase())
+    return hotelMatch && statusMatch && searchMatch
+  }).sort((a, b) => a.name.localeCompare(b.name))
+})
+
+watch(hotels, (newHotels) => {
+  if (newHotels.length === 1) {
+    if (!newRoom.value.hotelId) newRoom.value.hotelId = newHotels[0].id
+    if (roomHotelFilter.value === 'all') roomHotelFilter.value = newHotels[0].id
+  }
+})
+
 
 // Pagination
 const currentPage = ref(1)
@@ -1221,6 +1674,183 @@ const staffForm = ref({
   password: '',
   role: 'reception'
 })
+
+const fetchCheckins = async () => {
+  const urlParams = new URLSearchParams(window.location.search)
+  const currentHotelId = urlParams.get('hotelId')
+  
+  const checkinsQuery = currentHotelId 
+    ? query(collection(db, 'Checkins'), where('hotelId', '==', currentHotelId))
+    : collection(db, 'Checkins')
+    
+  const snapshot = await getDocs(checkinsQuery)
+  guests.value = snapshot.docs.map(doc => ({ 
+    id: doc.id, 
+    ...doc.data(),
+    checkInDate: doc.data().checkInDate?.toDate?.() || doc.data().checkInDate,
+    checkOutDate: doc.data().checkOutDate?.toDate?.() || doc.data().checkOutDate
+  }))
+}
+
+const fetchHotels = async () => {
+  try {
+    const snapshot = await getDocs(collection(db, 'Hotels'))
+    const allHotels = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }))
+    
+    if (userRole.value === 'superadmin' || userRole.value === 'super_admin' || !userRole.value) {
+      hotels.value = allHotels
+    } else if (assignedHotelIds.value.length > 0) {
+      hotels.value = allHotels.filter(h => assignedHotelIds.value.includes(h.id))
+    } else {
+      hotels.value = []
+    }
+  } catch (error) {
+    console.error("Error fetching hotels:", error)
+  }
+}
+
+
+
+const fetchRooms = async () => {
+  try {
+    let roomsQuery;
+    if (userRole.value === 'superadmin' || userRole.value === 'super_admin' || !userRole.value) {
+      roomsQuery = collection(db, 'Rooms')
+    } else if (assignedHotelIds.value.length > 0) {
+      roomsQuery = query(collection(db, 'Rooms'), where('hotelId', 'in', assignedHotelIds.value))
+    } else {
+      rooms.value = []
+      return
+    }
+    const querySnapshot = await getDocs(roomsQuery)
+    rooms.value = querySnapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }))
+  } catch (error) {
+    console.error("Error fetching rooms:", error)
+  }
+}
+
+const fetchStaff = async () => {
+  try {
+    const urlParams = new URLSearchParams(window.location.search)
+    const currentHotelId = urlParams.get('hotelId')
+    
+    let staffQuery;
+    if (currentHotelId) {
+      staffQuery = query(collection(db, 'staffs'), where('hotelIds', 'array-contains', currentHotelId))
+    } else if (userRole.value === 'superadmin' || userRole.value === 'super_admin' || !userRole.value) {
+      staffQuery = collection(db, 'staffs')
+    } else if (assignedHotelIds.value.length > 0) {
+      staffQuery = query(collection(db, 'staffs'), where('hotelIds', 'array-contains-any', assignedHotelIds.value))
+    } else {
+      staffList.value = []
+      return
+    }
+    const querySnapshot = await getDocs(staffQuery)
+    staffList.value = querySnapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }))
+  } catch (error) {
+    console.error("Error fetching staff:", error)
+  }
+}
+
+const updateRoomStatusAdmin = async (roomId, status) => {
+  try {
+    await updateDoc(doc(db, 'Rooms', roomId), { status })
+    rooms.value = rooms.value.map(r => r.id === roomId ? { ...r, status } : r)
+  } catch (error) {
+    console.error('Error updating status:', error)
+  }
+}
+
+const quickCheckOutAdmin = async (room) => {
+  if (!confirm(`Force release ${room.name}? This will free up the room.`)) return
+  try {
+    const guestId = room.currentGuestId
+    if (guestId) {
+      await updateDoc(doc(db, 'Checkins', guestId), {
+        status: 'checked-out',
+        checkedOutAt: new Date()
+      })
+    }
+    
+    await updateDoc(doc(db, 'Rooms', room.id), {
+      status: 'cleaning',
+      currentGuestId: null,
+      currentGuestName: null
+    })
+
+    // MULTI-UNIT LOGIC
+    // Case 1: If Parent was checked out, release all children
+    if (room.isParent) {
+      const children = rooms.value.filter(r => r.parentId === room.id)
+      for (const child of children) {
+        if (child.currentGuestId === room.currentGuestId) {
+          await updateDoc(doc(db, 'Rooms', child.id), {
+            status: 'cleaning',
+            currentGuestId: null,
+            currentGuestName: null
+          })
+        }
+      }
+    }
+
+    // Case 2: If Child was checked out, check if parent can be released
+    if (room.parentId) {
+      const siblings = rooms.value.filter(r => r.parentId === room.parentId && r.id !== room.id)
+      const isAnySiblingActive = siblings.some(s => s.status === 'occupied')
+      
+      if (!isAnySiblingActive) {
+        await updateDoc(doc(db, 'Rooms', room.parentId), {
+          status: 'cleaning',
+          currentGuestId: null,
+          currentGuestName: null
+        })
+      }
+    }
+    
+    await fetchRooms()
+    await fetchCheckins()
+  } catch (error) {
+    console.error('Check-out error:', error)
+  }
+}
+
+const createRoom = async () => {
+  if (!newRoom.value.name || !newRoom.value.dailyPrice || !newRoom.value.hotelId) {
+    alert('Please fill in room name, daily price and select a hotel')
+    return
+  }
+  try {
+    roomLoading.value = true
+    const roomData = { ...newRoom.value, createdAt: new Date() }
+    const docRef = await addDoc(collection(db, 'Rooms'), roomData)
+    rooms.value.unshift({ id: docRef.id, ...roomData })
+    showRoomModal.value = false
+  } catch (error) {
+    console.error('Error creating room:', error)
+  } finally {
+    roomLoading.value = false
+  }
+}
+
+const updateRoomStatus = async (roomId, status) => {
+  try {
+    await updateDoc(doc(db, 'Rooms', roomId), { status })
+    rooms.value = rooms.value.map(r => r.id === roomId ? { ...r, status } : r)
+  } catch (error) {
+    console.error('Error updating status:', error)
+  }
+}
+
+const deleteRoom = async (roomId) => {
+  if (!confirm('Are you sure you want to delete this room?')) return
+  try {
+    await deleteDoc(doc(db, 'Rooms', roomId))
+    rooms.value = rooms.value.filter(r => r.id !== roomId)
+  } catch (error) {
+    console.error('Error deleting room:', error)
+  }
+}
+
 
 const router = useRouter()
 
@@ -1993,17 +2623,57 @@ const loadAvailableGuests = async () => {
   })
 }
 
+const fetchUserProfile = async () => {
+  const currentUser = auth.currentUser
+  if (!currentUser) return
+
+  try {
+    // Check users collection first (Super Admins)
+    const userDoc = await getDoc(doc(db, 'users', currentUser.uid))
+    if (userDoc.exists()) {
+      userRole.value = userDoc.data().role
+      return
+    }
+
+    // Check staffs collection (Hotel Admins / Receptionists)
+    const staffDoc = await getDoc(doc(db, 'staffs', currentUser.uid))
+    if (staffDoc.exists()) {
+      const staffData = staffDoc.data()
+      userRole.value = staffData.role
+      assignedHotelIds.value = Array.isArray(staffData.hotelIds) 
+        ? staffData.hotelIds 
+        : staffData.hotelId ? [staffData.hotelId] : []
+    }
+  } catch (error) {
+    console.error("Error fetching user profile:", error)
+  }
+}
+
 // Update onMounted to load email history
 onMounted(async () => {
   loading.value = true
+  
+  await fetchUserProfile()
   
   const urlParams = new URLSearchParams(window.location.search)
   const currentHotelId = urlParams.get('hotelId')
   
   try {
-    const [guestsSnapshot, hotelsSnapshot] = await Promise.all([
-      getDocs(query(collection(db, 'Checkins'), where('hotelId', '==', currentHotelId))),
-      getDocs(collection(db, 'Hotels')),
+    let guestsQuery;
+    if (currentHotelId) {
+      guestsQuery = query(collection(db, 'Checkins'), where('hotelId', '==', currentHotelId))
+    } else if (userRole.value === 'superadmin' || userRole.value === 'super_admin') {
+      guestsQuery = collection(db, 'Checkins')
+    } else if (assignedHotelIds.value.length > 0) {
+      guestsQuery = query(collection(db, 'Checkins'), where('hotelId', 'in', assignedHotelIds.value))
+    } else {
+      guestsQuery = query(collection(db, 'Checkins'), where('hotelId', '==', 'none'))
+    }
+
+    const [guestsSnapshot] = await Promise.all([
+      getDocs(guestsQuery),
+      fetchHotels(),
+      fetchRooms(),
       fetchEmailHistory(),
       loadAvailableGuests(),
       fetchStaff()
@@ -2015,8 +2685,6 @@ onMounted(async () => {
       checkInDate: doc.data().checkInDate?.toDate?.() || doc.data().checkInDate,
       checkOutDate: doc.data().checkOutDate?.toDate?.() || doc.data().checkOutDate
     }))
-
-    hotels.value = hotelsSnapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }))
     
   } catch (error) {
     console.error("Error loading data:", error)
@@ -2080,7 +2748,7 @@ const getDateForSorting = (date) => {
 }
 
 // Methods
-const formatDate = (dateString) => {
+const formatDateAdmin = (dateString) => {
   if (!dateString) return 'N/A'
   const options = { year: 'numeric', month: 'short', day: 'numeric' }
   return new Date(dateString).toLocaleDateString(undefined, options)
@@ -2287,35 +2955,8 @@ const createStaff = async () => {
 }
 
 
-const fetchStaff = async () => {
-  try {
-    // Get hotelId from URL parameters
-    const urlParams = new URLSearchParams(window.location.search)
-    const currentHotelId = urlParams.get('hotelId')
-    
-    if (!currentHotelId) {
-      console.log('No hotelId found in URL')
-      return
-    }
 
-    // Show ALL staff for the current hotel (remove createdBy filter)
-    const staffQuery = query(
-      collection(db, 'staffs'),
-      where('hotelIds', 'array-contains', currentHotelId)
-    )
-    
-    const snapshot = await getDocs(staffQuery)
-    staffList.value = snapshot.docs.map(doc => ({
-      id: doc.id,
-      ...doc.data()
-    }))
-    
-  } catch (error) {
-    console.error("Error loading staff:", error)
-  }
-}
-
-const getHotelName = (hotelIds) => {
+const getHotelNameById = (hotelIds) => {
   
   if (Array.isArray(hotelIds)) {
     return hotelIds.map(id => {
@@ -2326,6 +2967,11 @@ const getHotelName = (hotelIds) => {
   
   const hotel = hotels.value.find(h => h.id === hotelIds)
   return hotel ? hotel.name : 'Unknown Hotel'
+}
+
+const getRoomNameById = (id) => {
+  const room = rooms.value.find(r => r.id === id)
+  return room ? room.name : 'Unknown Room'
 }
 
 const confirmDeleteStaff = (staffId) => {
@@ -2372,7 +3018,7 @@ const downloadReport = () => {
   
   // Create CSV rows from filtered and sorted guests
   const rows = filteredAndSortedGuests.value.map((guest) => {
-    return `"${guest.guestName}","${formatDate(guest.checkInDate)}","${guest.source}","${guest.hotel}","${guest.status}"`;
+    return `"${guest.guestName}","${formatDateAdmin(guest.checkInDate)}","${guest.source}","${guest.hotel}","${guest.status}"`;
   }).join('\n');
 
   // Combine headers and rows
@@ -2425,33 +3071,14 @@ const clearFilters = () => {
 
 onMounted(async () => {
   loading.value = true
-  
-  // Get hotelId from URL parameters
-  const urlParams = new URLSearchParams(window.location.search)
-  const currentHotelId = urlParams.get('hotelId')
-  
   try {
-    // Only load checkins for the specific hotel
-    const checkinsQuery = query(
-      collection(db, 'Checkins'), 
-      where('hotelId', '==', currentHotelId) // This filters by hotelId
-    )
-    
-    const [guestsSnapshot, hotelsSnapshot] = await Promise.all([
-      getDocs(checkinsQuery), // Use the filtered query
-      getDocs(collection(db, 'Hotels'))
-    ]) 
-
-    guests.value = guestsSnapshot.docs.map(doc => ({ 
-      id: doc.id, 
-      ...doc.data(),
-      checkInDate: doc.data().checkInDate?.toDate?.() || doc.data().checkInDate,
-      checkOutDate: doc.data().checkOutDate?.toDate?.() || doc.data().checkOutDate
-    }))
-
-    hotels.value = hotelsSnapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }))
-    
-    await fetchStaff() 
+    await Promise.all([
+      fetchCheckins(),
+      fetchHotels(),
+      fetchStaff(),
+      fetchRooms(),
+      fetchEmailHistory()
+    ])
   } catch (error) {
     console.error("Error loading data:", error)
   } finally {

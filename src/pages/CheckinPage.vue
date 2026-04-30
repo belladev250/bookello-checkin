@@ -172,25 +172,54 @@
 
     <!-- Booking Details -->
     <div class="mt-6 space-y-4" :class="{ 'opacity-50 pointer-events-none': formDisabled }">
+      <!-- Room and Stay Type -->
       <div class="grid grid-cols-2 gap-4">
         <div>
-          <label class="block font-semibold mb-1 text-gray-800">Check-in Date *</label>
+          <label class="block font-semibold mb-1 text-gray-800">Room *</label>
+          <select 
+            v-model="selectedRoomId" 
+            :disabled="formDisabled"
+            class="w-full border border-gray-300 rounded-md p-2 focus:ring-blue-500 focus:border-blue-500 disabled:bg-gray-100"
+          >
+            <option value="">Select a room</option>
+            <option v-for="room in availableRooms" :key="room.id" :value="room.id">
+              {{ room.name }} ({{ room.type }})
+            </option>
+          </select>
+        </div>
+        <div>
+          <label class="block font-semibold mb-1 text-gray-800">Stay Type</label>
+          <select 
+            v-model="stayType" 
+            :disabled="formDisabled"
+            class="w-full border border-gray-300 rounded-md p-2 focus:ring-blue-500 focus:border-blue-500 disabled:bg-gray-100"
+          >
+            <option value="daily">Daily</option>
+            <option value="hourly">Hourly</option>
+            <option value="monthly">Monthly</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="grid grid-cols-2 gap-4">
+        <div>
+          <label class="block font-semibold mb-1 text-gray-800">Check-in {{ stayType === 'daily' ? 'Date' : 'Time' }} *</label>
           <input 
             v-model="checkIn" 
-            type="date" 
+            :type="stayType === 'daily' ? 'date' : 'datetime-local'" 
             required
             :disabled="formDisabled"
-            class="w-full border border-gray-300 rounded-md p-2 focus:ring-blue-500 focus:border-blue-500 disabled:bg-gray-100 disabled:cursor-not-allowed"
+            class="w-full border border-gray-300 rounded-md p-2 focus:ring-blue-500 focus:border-blue-500 disabled:bg-gray-100"
           >
         </div>
         <div>
-          <label class="block font-semibold mb-1 text-gray-800">Check-out Date *</label>
+          <label class="block font-semibold mb-1 text-gray-800">Check-out {{ stayType === 'daily' ? 'Date' : 'Time' }} *</label>
           <input 
             v-model="checkOut" 
-            type="date" 
+            :type="stayType === 'daily' ? 'date' : 'datetime-local'" 
             required
             :disabled="formDisabled"
-            class="w-full border border-gray-300 rounded-md p-2 focus:ring-blue-500 focus:border-blue-500 disabled:bg-gray-100 disabled:cursor-not-allowed"
+            class="w-full border border-gray-300 rounded-md p-2 focus:ring-blue-500 focus:border-blue-500 disabled:bg-gray-100"
           >
         </div>
       </div>
@@ -199,14 +228,14 @@
         <div>
           <label class="block font-semibold mb-1 text-gray-800">Amount *</label>
           <div class="relative">
-            <span class="absolute left-3 top-2 text-gray-500">rwf</span>
+            <span class="absolute left-3 top-2 text-gray-500">{{ currentHotel.currency || 'rwf' }}</span>
             <input 
               v-model="amount" 
               type="text" 
               required
               :disabled="formDisabled"
-              class="w-full border border-gray-300 rounded-md p-2 pl-7 focus:ring-blue-500 focus:border-blue-500 disabled:bg-gray-100 disabled:cursor-not-allowed" 
-              placeholder="200"
+              class="w-full border border-gray-300 rounded-md p-2 pl-12 focus:ring-blue-500 focus:border-blue-500 disabled:bg-gray-50" 
+              placeholder="0.00"
             >
           </div>
         </div>
@@ -360,9 +389,9 @@
 </template>
 
 <script setup>
-import { ref, onMounted } from 'vue'
+import { ref, onMounted, computed, watch } from 'vue'
 import { db } from '@/firebase' 
-import { collection, addDoc, doc, getDoc, onSnapshot } from 'firebase/firestore'
+import { collection, addDoc, doc, getDoc, onSnapshot, query, where, getDocs, updateDoc } from 'firebase/firestore'
 import { useRoute } from 'vue-router'
 import { syncGuestToSheets } from '@/utils/sheetsSync'
 
@@ -378,7 +407,10 @@ const phone = ref('')
 const nationality = ref('')
 const checkIn = ref('')
 const checkOut = ref('')
-const amount = ref('')
+const amount = ref('0')
+const stayType = ref('daily')
+const selectedRoomId = ref('')
+const rooms = ref([])
 const paymentMethod = ref('cash')
 const reservationFile = ref(null)
 const passportFile = ref(null)
@@ -417,9 +449,16 @@ const paymentMethods = ref([
 
 onMounted(async () => {
   const today = new Date()
+  today.setHours(14, 0, 0, 0) // Default check-in time 2 PM
+  
   const tomorrow = new Date(today)
   tomorrow.setDate(tomorrow.getDate() + 1)
+  tomorrow.setHours(11, 0, 0, 0) // Default check-out time 11 AM
   
+  checkIn.value = today.toISOString().slice(0, 16) // For datetime-local
+  checkOut.value = tomorrow.toISOString().slice(0, 16)
+  
+  // Also set the date-only versions if needed (they'll be overwritten by watcher if stayType is daily)
   checkIn.value = today.toISOString().split('T')[0]
   checkOut.value = tomorrow.toISOString().split('T')[0]
   
@@ -427,9 +466,95 @@ onMounted(async () => {
   if (route.params.hotelId) {
     hotelId.value = route.params.hotelId
     await loadHotelFromQR()
+    await fetchAvailableRooms()
   } else {
     errorMessage.value = 'No hotel specified. Please scan the QR code provided by the hotel.'
     formDisabled.value = true
+  }
+})
+
+const availableRooms = computed(() => {
+  return rooms.value.filter(r => r.status === 'available')
+})
+
+const fetchAvailableRooms = async () => {
+  if (!hotelId.value || !checkIn.value || !checkOut.value) return
+  try {
+    // 1. Fetch ALL rooms for this hotel
+    const roomsQ = query(
+      collection(db, 'Rooms'),
+      where('hotelId', '==', hotelId.value)
+    )
+    const roomsSnap = await getDocs(roomsQ)
+    const allRooms = roomsSnap.docs.map(doc => ({ id: doc.id, ...doc.data() }))
+
+    // 2. Fetch ALL approved/checked-in/pending checkins for this hotel
+    const checkinsQ = query(
+      collection(db, 'Checkins'),
+      where('hotelId', '==', hotelId.value),
+      where('status', 'in', ['approved', 'checked-in', 'pending'])
+    )
+    const checkinsSnap = await getDocs(checkinsQ)
+    const allCheckins = checkinsSnap.docs.map(doc => ({ id: doc.id, ...doc.data() }))
+
+    // 3. Filter rooms by availability in the requested range
+    const requestedStart = new Date(checkIn.value)
+    const requestedEnd = new Date(checkOut.value)
+
+    rooms.value = allRooms.filter(room => {
+      // Basic status check
+      if (room.status === 'out_of_service') return false
+      
+      // Check for overlapping checkins
+      const hasOverlap = allCheckins.some(checkin => {
+        if (checkin.roomId !== room.id) return false
+        
+        const existingStart = new Date(checkin.checkInDate?.toDate?.() || checkin.checkInDate)
+        const existingEnd = new Date(checkin.checkOutDate?.toDate?.() || checkin.checkOutDate)
+        
+        // Overlap logic: (StartA < EndB) and (EndA > StartB)
+        return requestedStart < existingEnd && requestedEnd > existingStart
+      })
+
+      return !hasOverlap
+    })
+  } catch (error) {
+    console.error('Error fetching available rooms:', error)
+  }
+}
+
+// Watch dates to re-fetch rooms
+watch([checkIn, checkOut], () => {
+  fetchAvailableRooms()
+})
+
+// Watch stayType to adjust checkIn/checkOut formats
+watch(stayType, (newType) => {
+  const now = new Date()
+  if (newType === 'daily') {
+    const tomorrow = new Date(now)
+    tomorrow.setDate(tomorrow.getDate() + 1)
+    checkIn.value = now.toISOString().split('T')[0]
+    checkOut.value = tomorrow.toISOString().split('T')[0]
+  } else if (newType === 'monthly') {
+    const nextMonth = new Date(now)
+    nextMonth.setMonth(nextMonth.getMonth() + 1)
+    checkIn.value = now.toISOString().split('T')[0]
+    checkOut.value = nextMonth.toISOString().split('T')[0]
+  } else {
+    const hoursLater = new Date(now)
+    hoursLater.setHours(hoursLater.getHours() + 3)
+    checkIn.value = now.toISOString().slice(0, 16)
+    checkOut.value = hoursLater.toISOString().slice(0, 16)
+  }
+})
+
+// Initial amount when room is selected
+watch(selectedRoomId, (newId) => {
+  if (!newId) return
+  const room = rooms.value.find(r => r.id === newId)
+  if (room) {
+    amount.value = (room.dailyPrice || 0).toString()
   }
 })
 
@@ -588,21 +713,16 @@ const validateForm = () => {
   }
   
   // PASSPORT IS STILL REQUIRED - RESERVATION IS NOW OPTIONAL
-  if (!passportFile.value) {
-    errorMessage.value = 'Please upload your passport or ID.'
+  if (!selectedRoomId.value) {
+    errorMessage.value = 'Please select a room.'
     return false
   }
-  
+
   const checkInDate = new Date(checkIn.value)
   const checkOutDate = new Date(checkOut.value)
   
   if (checkOutDate <= checkInDate) {
-    errorMessage.value = 'Check-out date must be after check-in date.'
-    return false
-  }
-  
-  if (checkInDate < new Date().setHours(0,0,0,0)) {
-    errorMessage.value = 'Check-in date cannot be in the past.'
+    errorMessage.value = 'Check-out must be after check-in.'
     return false
   }
   
@@ -695,6 +815,7 @@ const submit = async () => {
     }
 
     // Prepare check-in data
+    const selectedRoom = rooms.value.find(r => r.id === selectedRoomId.value)
     const checkinData = {
       source: selectedSource.value,
       guestName: guestName.value.trim(),
@@ -703,7 +824,10 @@ const submit = async () => {
       nationality: nationality.value.trim(),
       hotel: currentHotel.value.name,
       hotelId: currentHotel.value.id,
-      amount: amount.value.trim(),
+      roomId: selectedRoomId.value,
+      roomName: selectedRoom?.name || 'N/A',
+      stayType: stayType.value,
+      amount: amount.value,
       checkInDate: checkIn.value,
       checkOutDate: checkOut.value,
       paymentMethod: paymentMethod.value,
@@ -713,17 +837,24 @@ const submit = async () => {
       passportFileName: passportFile.value.name,
       submittedAt: new Date().toISOString(),
       status: 'checked_in',
-      // Email status flags (these will be updated by Firebase Functions)
+      // Email status flags
       confirmationEmailSent: false,
       ownerNotificationSent: false,
       servicesEmailSent: false,
       checkOutThankYouSent: false
     }
 
-    console.log('🔄 Saving check-in to Firestore...')
+    console.log('🔄 Saving check-in and updating room status...')
     
-    // Save to Firestore
+    // 1. Save check-in
     const docRef = await addDoc(collection(db, 'Checkins'), checkinData)
+
+    // 2. Update room status to occupied
+    await updateDoc(doc(db, 'Rooms', selectedRoomId.value), {
+      status: 'occupied',
+      currentGuestId: docRef.id,
+      currentGuestName: guestName.value.trim()
+    })
 
     console.log('✅ Check-in saved with ID:', docRef.id)
     
