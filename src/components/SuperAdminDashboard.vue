@@ -544,7 +544,7 @@
         <div class="flex flex-col md:flex-row justify-between items-start md:items-center mb-6 md:mb-8 gap-4">
           <h2 class="text-2xl font-bold">Room Management</h2>
           <button 
-            @click="showRoomModal = true"
+            @click="openRoomModal"
             class="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded shadow-sm flex items-center"
           >
             <svg class="w-5 h-5 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -626,12 +626,17 @@
                       }">
                       {{ room.status.replace('_', ' ') }}
                     </span>
+                    <span v-if="room.isActive === false" class="bg-gray-200 text-gray-800 text-[10px] px-2 py-0.5 rounded-full font-bold ml-2 border border-gray-400">DISABLED</span>
                   </td>
                   <td class="px-6 py-4 text-sm font-medium">
                     <div class="flex space-x-3">
                       <button @click="updateRoomStatus(room.id, 'available')" class="text-green-600 hover:text-green-900">Available</button>
                       <button @click="updateRoomStatus(room.id, 'cleaning')" class="text-yellow-600 hover:text-yellow-900">Cleaning</button>
+                      <button @click="editRoom(room)" class="text-blue-600 hover:text-blue-900">Edit</button>
                       <button @click="deleteRoom(room.id)" class="text-red-600 hover:text-red-900">Delete</button>
+                      <button @click="toggleRoomActive(room)" :class="room.isActive === false ? 'text-blue-600 hover:text-blue-900' : 'text-gray-600 hover:text-gray-900'">
+                        {{ room.isActive === false ? 'Enable' : 'Disable' }}
+                      </button>
                     </div>
                   </td>
                 </tr>
@@ -650,7 +655,7 @@
       <div v-if="showRoomModal" class="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-4 z-50">
         <div class="bg-white rounded-xl shadow-2xl max-w-2xl w-full max-h-[90vh] overflow-hidden flex flex-col">
           <div class="p-6 border-b flex justify-between items-center bg-blue-50">
-            <h3 class="text-xl font-bold text-blue-900">Add New Room</h3>
+            <h3 class="text-xl font-bold text-blue-900">{{ editingRoomId ? 'Edit Room' : 'Add New Room' }}</h3>
             <button @click="showRoomModal = false" class="text-gray-500 hover:text-gray-700 text-2xl">&times;</button>
           </div>
           
@@ -715,8 +720,8 @@
           
           <div class="p-6 border-t flex gap-3 bg-gray-50">
             <button @click="showRoomModal = false" class="flex-1 bg-white border border-gray-300 hover:bg-gray-50 text-gray-800 font-bold py-2 rounded-lg transition">Cancel</button>
-            <button @click="createRoom" :disabled="roomLoading" class="flex-1 bg-blue-600 hover:bg-blue-700 text-white font-bold py-2 rounded-lg transition disabled:opacity-50">
-              {{ roomLoading ? 'Creating...' : 'Create Room' }}
+            <button @click="saveRoom" :disabled="roomLoading" class="flex-1 bg-blue-600 hover:bg-blue-700 text-white font-bold py-2 rounded-lg transition disabled:opacity-50">
+              {{ roomLoading ? (editingRoomId ? 'Updating...' : 'Creating...') : (editingRoomId ? 'Update Room' : 'Create Room') }}
             </button>
           </div>
         </div>
@@ -1613,11 +1618,13 @@ const formatTime = (date) => {
 }
 const roomCounts = computed(() => {
   return {
-    available: rooms.value.filter(r => r.status === 'available').length,
-    occupied: rooms.value.filter(r => r.status === 'occupied').length,
-    cleaning: rooms.value.filter(r => r.status === 'cleaning').length
+    available: filteredRooms.value.filter(r => r.status === 'available').length,
+    occupied: filteredRooms.value.filter(r => r.status === 'occupied').length,
+    cleaning: filteredRooms.value.filter(r => r.status === 'cleaning').length
   }
 })
+
+const editingRoomId = ref(null)
 
 const newRoom = ref({
   name: '',
@@ -1630,6 +1637,29 @@ const newRoom = ref({
   isParent: false,
   parentId: ''
 })
+
+const openRoomModal = () => {
+  editingRoomId.value = null
+  newRoom.value = {
+    name: '',
+    type: 'standard',
+    dailyPrice: 0,
+    hourlyPrice: 0,
+    capacity: 2,
+    status: 'available',
+    hotelId: roomHotelFilter.value === 'all' ? (hotels.value[0]?.id || '') : roomHotelFilter.value,
+    isParent: false,
+    parentId: ''
+  }
+  showRoomModal.value = true
+}
+
+const editRoom = (room) => {
+  editingRoomId.value = room.id
+  newRoom.value = { ...room }
+  delete newRoom.value.id // dont put id in the form object itself
+  showRoomModal.value = true
+}
 
 const potentialParents = computed(() => {
   return rooms.value.filter(room => 
@@ -1679,9 +1709,17 @@ const fetchCheckins = async () => {
   const urlParams = new URLSearchParams(window.location.search)
   const currentHotelId = urlParams.get('hotelId')
   
-  const checkinsQuery = currentHotelId 
-    ? query(collection(db, 'Checkins'), where('hotelId', '==', currentHotelId))
-    : collection(db, 'Checkins')
+  let checkinsQuery;
+  if (currentHotelId) {
+    checkinsQuery = query(collection(db, 'Checkins'), where('hotelId', '==', currentHotelId))
+  } else if (userRole.value === 'superadmin' || userRole.value === 'super_admin' || !userRole.value) {
+    checkinsQuery = collection(db, 'Checkins')
+  } else if (assignedHotelIds.value.length > 0) {
+    checkinsQuery = query(collection(db, 'Checkins'), where('hotelId', 'in', assignedHotelIds.value))
+  } else {
+    guests.value = []
+    return
+  }
     
   const snapshot = await getDocs(checkinsQuery)
   guests.value = snapshot.docs.map(doc => ({ 
@@ -1713,8 +1751,13 @@ const fetchHotels = async () => {
 
 const fetchRooms = async () => {
   try {
+    const urlParams = new URLSearchParams(window.location.search)
+    const currentHotelId = urlParams.get('hotelId')
+    
     let roomsQuery;
-    if (userRole.value === 'superadmin' || userRole.value === 'super_admin' || !userRole.value) {
+    if (currentHotelId) {
+      roomsQuery = query(collection(db, 'Rooms'), where('hotelId', '==', currentHotelId))
+    } else if (userRole.value === 'superadmin' || userRole.value === 'super_admin' || !userRole.value) {
       roomsQuery = collection(db, 'Rooms')
     } else if (assignedHotelIds.value.length > 0) {
       roomsQuery = query(collection(db, 'Rooms'), where('hotelId', 'in', assignedHotelIds.value))
@@ -1814,19 +1857,25 @@ const quickCheckOutAdmin = async (room) => {
   }
 }
 
-const createRoom = async () => {
+const saveRoom = async () => {
   if (!newRoom.value.name || !newRoom.value.dailyPrice || !newRoom.value.hotelId) {
     alert('Please fill in room name, daily price and select a hotel')
     return
   }
   try {
     roomLoading.value = true
-    const roomData = { ...newRoom.value, createdAt: new Date() }
-    const docRef = await addDoc(collection(db, 'Rooms'), roomData)
-    rooms.value.unshift({ id: docRef.id, ...roomData })
+    if (editingRoomId.value) {
+      const roomData = { ...newRoom.value, updatedAt: new Date() }
+      await updateDoc(doc(db, 'Rooms', editingRoomId.value), roomData)
+      rooms.value = rooms.value.map(r => r.id === editingRoomId.value ? { id: editingRoomId.value, ...r, ...roomData } : r)
+    } else {
+      const roomData = { ...newRoom.value, adminId: auth.currentUser?.uid || '', isActive: true, createdAt: new Date() }
+      const docRef = await addDoc(collection(db, 'Rooms'), roomData)
+      rooms.value.unshift({ id: docRef.id, ...roomData })
+    }
     showRoomModal.value = false
   } catch (error) {
-    console.error('Error creating room:', error)
+    console.error('Error saving room:', error)
   } finally {
     roomLoading.value = false
   }
@@ -1838,6 +1887,16 @@ const updateRoomStatus = async (roomId, status) => {
     rooms.value = rooms.value.map(r => r.id === roomId ? { ...r, status } : r)
   } catch (error) {
     console.error('Error updating status:', error)
+  }
+}
+
+const toggleRoomActive = async (room) => {
+  try {
+    const newStatus = room.isActive === false ? true : false
+    await updateDoc(doc(db, 'Rooms', room.id), { isActive: newStatus })
+    rooms.value = rooms.value.map(r => r.id === room.id ? { ...r, isActive: newStatus } : r)
+  } catch (error) {
+    console.error('Error toggling room active status:', error)
   }
 }
 

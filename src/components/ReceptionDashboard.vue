@@ -185,6 +185,7 @@
                 <button @click="quickCheckOut(room)" class="text-[10px] font-bold text-red-700 hover:underline uppercase">Check-out</button>
                 <button @click="openExtendModal(room)" class="text-[10px] font-bold text-blue-700 hover:underline uppercase">Extend</button>
                 <button @click="openReceiptModal(room)" class="text-[10px] font-bold text-green-700 hover:underline uppercase">Receipt</button>
+                <button @click="openChangeRoomModal(room)" class="text-[10px] font-bold text-orange-700 hover:underline uppercase">Change Room</button>
               </div>
             </div>
             
@@ -296,6 +297,7 @@
                   <div class="flex flex-col gap-1">
                     <button v-if="guest.status === 'pending'" @click="markAsCheckedIn(guest.id)" class="bg-green-600 hover:bg-green-700 text-white px-2 py-1 rounded text-xs">Check In</button>
                     <button v-if="guest.status === 'checked-in'" @click="markAsCheckedOut(guest)" class="bg-blue-600 hover:bg-blue-700 text-white px-2 py-1 rounded text-xs">Check Out</button>
+                    <button v-if="guest.status === 'checked-in'" @click="openChangeRoomModalFromGuest(guest)" class="bg-orange-500 hover:bg-orange-600 text-white px-2 py-1 rounded text-xs mt-1">Change Room</button>
                     <button @click="deleteCheckin(guest.id)" class="text-red-600 hover:text-red-800">Delete</button>
                   </div>
                 </td>
@@ -609,7 +611,68 @@
         </div>
       </div>
 
-      <!-- Room Creation Modal -->
+      <!-- Change Room Modal -->
+      <div v-if="showChangeRoomModal" class="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-2 sm:p-4 z-50">
+        <div class="bg-white rounded-xl shadow-2xl max-w-2xl w-full max-h-[95vh] overflow-hidden flex flex-col">
+          <div class="p-4 sm:p-6 border-b flex justify-between items-center bg-orange-50">
+            <h3 class="text-lg sm:text-xl font-bold text-orange-900">Change Guest Room</h3>
+            <button @click="showChangeRoomModal = false" class="text-gray-500 hover:text-gray-700">
+              <svg class="h-6 w-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
+            </button>
+          </div>
+          
+          <div class="flex-1 overflow-y-auto p-4 sm:p-6 space-y-4">
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label class="block text-sm font-semibold text-gray-700 mb-1">Guest Name</label>
+                <input :value="changeRoomForm.guestObj.guestName" type="text" class="w-full border rounded-lg px-3 py-2 bg-gray-100/50 outline-none text-gray-500" disabled>
+              </div>
+              <div>
+                <label class="block text-sm font-semibold text-gray-700 mb-1">Current Room</label>
+                <input :value="changeRoomForm.oldRoomName" type="text" class="w-full border rounded-lg px-3 py-2 bg-gray-100/50 outline-none text-gray-500" disabled>
+              </div>
+              <div class="sm:col-span-2">
+                <label class="block text-sm font-semibold text-gray-700 mb-1">Select New Room *</label>
+                <select v-model="changeRoomForm.newRoomId" class="w-full border rounded-lg px-3 py-2 focus:ring-2 focus:ring-orange-500 outline-none font-medium">
+                  <option value="" disabled>Select an available room</option>
+                  <option v-for="room in rooms.filter(r => r.status === 'available' && r.isActive !== false)" :key="room.id" :value="room.id">
+                    {{ room.name }} ({{ room.type }})
+                  </option>
+                </select>
+              </div>
+              <div>
+                <label class="block text-sm font-semibold text-gray-700 mb-1">Price Difference (RWF)</label>
+                <input v-model.number="changeRoomForm.priceDifference" type="number" class="w-full border rounded-lg px-3 py-2 focus:ring-2 focus:ring-orange-500 outline-none" placeholder="e.g. 5000 for upgrade, -2000 for downgrade">
+                <p class="text-[10px] text-gray-500 mt-1">This amount will be added to the total stay price.</p>
+              </div>
+              <div>
+                <label class="block text-sm font-semibold text-gray-700 mb-1">New Payment Received (RWF)</label>
+                <input v-model.number="changeRoomForm.paymentAmount" type="number" class="w-full border rounded-lg px-3 py-2 focus:ring-2 focus:ring-orange-500 outline-none" placeholder="0">
+              </div>
+              <div v-if="changeRoomForm.paymentAmount > 0">
+                <label class="block text-sm font-semibold text-gray-700 mb-1">Payment Method</label>
+                <select v-model="changeRoomForm.paymentMethod" class="w-full border rounded-lg px-3 py-2 focus:ring-2 focus:ring-orange-500 outline-none">
+                  <option value="Cash">Cash</option>
+                  <option value="Momo">MoMo</option>
+                  <option value="Card">Card</option>
+                  <option value="Transfer">Bank Transfer</option>
+                </select>
+              </div>
+              <div class="sm:col-span-2">
+                <label class="block text-sm font-semibold text-gray-700 mb-1">Reason for Move (Optional)</label>
+                <input v-model="changeRoomForm.reason" type="text" class="w-full border rounded-lg px-3 py-2 focus:ring-2 focus:ring-orange-500 outline-none" placeholder="e.g. Upgraded by request, Maintenance issue...">
+              </div>
+            </div>
+          </div>
+          
+          <div class="p-4 sm:p-6 border-t flex flex-col sm:flex-row gap-3">
+            <button @click="showChangeRoomModal = false" class="flex-1 bg-gray-100 hover:bg-gray-200 text-gray-800 font-bold py-2 rounded-lg transition">Cancel</button>
+            <button @click="processRoomChange" :disabled="changeRoomLoading" class="flex-1 bg-orange-600 hover:bg-orange-700 text-white font-bold py-2 rounded-lg transition disabled:opacity-50">
+              {{ changeRoomLoading ? 'Moving Guest...' : 'Confirm Room Change' }}
+            </button>
+          </div>
+        </div>
+      </div>
 
       <!-- QR Code Modal -->
       <div v-if="activeQRCode" class="fixed inset-0 bg-black bg-opacity-75 flex items-center justify-center p-4 z-[60]">
@@ -887,6 +950,20 @@ const manualCheckinForm = ref({
   paymentStatus: 'unpaid', // 'full', 'half', 'deposit', 'unpaid'
   paymentMethod: 'Cash',
   stayType: 'daily' // 'daily', 'hourly'
+})
+
+const showChangeRoomModal = ref(false)
+const changeRoomLoading = ref(false)
+const changeRoomForm = ref({
+  guestId: '',
+  oldRoomId: '',
+  oldRoomName: '',
+  newRoomId: '',
+  priceDifference: 0,
+  paymentAmount: 0,
+  paymentMethod: 'Cash',
+  reason: '',
+  guestObj: {}
 })
 
 const currentHotelCurrency = computed(() => {
@@ -1498,9 +1575,155 @@ const markAsCheckedOut = async (guest) => {
     alert('Check-out completed. Room set to cleaning status.')
   } catch (error) {
     console.error('Error checking out guest:', error)
-    alert('Failed to check out guest: ' + error.message)
+    alert('Failed to check out: ' + error.message)
   }
 }
+
+const openChangeRoomModal = (room) => {
+  if (!room.currentGuestId) return
+  const guest = guests.value.find(g => g.id === room.currentGuestId)
+  if (!guest) return
+  openChangeRoomModalFromGuest(guest)
+}
+
+const openChangeRoomModalFromGuest = (guest) => {
+  changeRoomForm.value = {
+    guestId: guest.id,
+    oldRoomId: guest.roomId,
+    oldRoomName: guest.roomName,
+    newRoomId: '',
+    priceDifference: 0,
+    paymentAmount: 0,
+    paymentMethod: 'Cash',
+    reason: '',
+    guestObj: guest
+  }
+  showChangeRoomModal.value = true
+}
+
+const processRoomChange = async () => {
+  if (!changeRoomForm.value.newRoomId) {
+    alert('Please select a new room')
+    return
+  }
+
+  const { guestId, oldRoomId, oldRoomName, newRoomId, priceDifference, paymentAmount, paymentMethod, reason, guestObj } = changeRoomForm.value
+
+  const newRoom = rooms.value.find(r => r.id === newRoomId)
+  if (!newRoom) return
+
+  changeRoomLoading.value = true
+  try {
+    const now = new Date()
+    
+    // Update Checkin document
+    const newHistoryEntry = {
+      oldRoomId,
+      oldRoomName,
+      newRoomId: newRoom.id,
+      newRoomName: newRoom.name,
+      date: now,
+      staffId: currentUser.value.uid,
+      priceDifference: priceDifference || 0,
+      reason: reason || ''
+    }
+
+    const checkinRef = doc(db, 'Checkins', guestId)
+    const newTotalPrice = (guestObj.agreedPrice || 0) + (priceDifference || 0)
+    const newPaidAmount = (guestObj.amount || 0) + (paymentAmount || 0)
+    const newBalance = newTotalPrice - newPaidAmount
+
+    const newHistory = [...(guestObj.roomChangeHistory || []), newHistoryEntry]
+
+    const updatePayload = {
+      roomId: newRoom.id,
+      roomName: newRoom.name,
+      agreedPrice: newTotalPrice,
+      amount: newPaidAmount,
+      balance: newBalance,
+      roomChangeHistory: newHistory,
+      updatedAt: Timestamp.now()
+    }
+    if (paymentAmount > 0) {
+      updatePayload.paymentMethod = paymentMethod
+    }
+    await updateDoc(checkinRef, updatePayload)
+
+    // Update Old Room
+    const oldRoom = rooms.value.find(r => r.id === oldRoomId)
+    if (oldRoom) {
+      await updateDoc(doc(db, 'Rooms', oldRoomId), {
+        status: 'cleaning',
+        currentGuestId: null,
+        currentGuestName: null
+      })
+
+      // Multiunit logic (clean up parent/child if needed)
+      if (oldRoom.isParent) {
+        const children = rooms.value.filter(r => r.parentId === oldRoom.id)
+        for (const child of children) {
+          if (child.currentGuestId === guestId) {
+            await updateDoc(doc(db, 'Rooms', child.id), {
+              status: 'cleaning',
+              currentGuestId: null,
+              currentGuestName: null
+            })
+          }
+        }
+      }
+      if (oldRoom.parentId) {
+        const siblings = rooms.value.filter(r => r.parentId === oldRoom.parentId && r.id !== oldRoom.id)
+        const isAnySiblingActive = siblings.some(s => s.status === 'occupied')
+        if (!isAnySiblingActive) {
+          await updateDoc(doc(db, 'Rooms', oldRoom.parentId), {
+            status: 'cleaning',
+            currentGuestId: null,
+            currentGuestName: null
+          })
+        }
+      }
+    }
+
+    // Update New Room
+    await updateDoc(doc(db, 'Rooms', newRoom.id), {
+      status: 'occupied',
+      currentGuestId: guestId,
+      currentGuestName: guestObj.guestName
+    })
+
+    // Sub-unit occupancy logic for the NEW room
+    if (newRoom.isParent) {
+      const children = rooms.value.filter(r => r.parentId === newRoom.id)
+      for (const child of children) {
+        await updateDoc(doc(db, 'Rooms', child.id), {
+          status: 'occupied',
+          currentGuestId: guestId,
+          currentGuestName: `Full Unit: ${guestObj.guestName}`
+        })
+      }
+    }
+    if (newRoom.parentId) {
+      await updateDoc(doc(db, 'Rooms', newRoom.parentId), {
+        status: 'occupied',
+        currentGuestId: guestId,
+        currentGuestName: `Sub-unit: ${guestObj.guestName}`
+      })
+    }
+    
+    // Refresh entirely after batch complete
+    await fetchRooms()
+    await fetchCheckins()
+
+    alert('Room changed successfully.')
+    showChangeRoomModal.value = false
+  } catch (error) {
+    console.error('Error changing room:', error)
+    alert('Failed to change room. ' + error.message)
+  } finally {
+    changeRoomLoading.value = false
+  }
+}
+
 
 const markAsCheckedIn = async (guestId) => {
   if (!confirm('Mark this guest as checked-in?')) return

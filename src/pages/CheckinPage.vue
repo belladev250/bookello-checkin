@@ -503,7 +503,7 @@ const fetchAvailableRooms = async () => {
 
     rooms.value = allRooms.filter(room => {
       // Basic status check
-      if (room.status === 'out_of_service') return false
+      if (room.status === 'out_of_service' || room.isActive === false) return false
       
       // Check for overlapping checkins
       const hasOverlap = allCheckins.some(checkin => {
