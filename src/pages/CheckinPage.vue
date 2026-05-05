@@ -488,22 +488,29 @@ const fetchAvailableRooms = async () => {
     const roomsSnap = await getDocs(roomsQ)
     const allRooms = roomsSnap.docs.map(doc => ({ id: doc.id, ...doc.data() }))
 
-    // 2. Fetch ALL approved/checked-in/pending checkins for this hotel
+    // 2. Fetch checkins for this hotel to check availability
+    // We only filter by hotelId to avoid needing a composite index for 'status in [...]'
     const checkinsQ = query(
       collection(db, 'Checkins'),
-      where('hotelId', '==', hotelId.value),
-      where('status', 'in', ['approved', 'checked-in', 'pending'])
+      where('hotelId', '==', hotelId.value)
     )
     const checkinsSnap = await getDocs(checkinsQ)
-    const allCheckins = checkinsSnap.docs.map(doc => ({ id: doc.id, ...doc.data() }))
+    const allCheckins = checkinsSnap.docs
+      .map(doc => ({ id: doc.id, ...doc.data() }))
+      .filter(c => ['approved', 'checked-in', 'pending'].includes(c.status))
 
     // 3. Filter rooms by availability in the requested range
     const requestedStart = new Date(checkIn.value)
     const requestedEnd = new Date(checkOut.value)
 
+    console.log(`Checking availability for ${allRooms.length} rooms against ${allCheckins.length} active checkins`)
+
     rooms.value = allRooms.filter(room => {
       // Basic status check
-      if (room.status === 'out_of_service' || room.isActive === false) return false
+      if (room.status === 'out_of_service' || room.isActive === false) {
+        console.log(`Room ${room.name} filtered out: status=${room.status}, isActive=${room.isActive}`)
+        return false
+      }
       
       // Check for overlapping checkins
       const hasOverlap = allCheckins.some(checkin => {
@@ -513,13 +520,20 @@ const fetchAvailableRooms = async () => {
         const existingEnd = new Date(checkin.checkOutDate?.toDate?.() || checkin.checkOutDate)
         
         // Overlap logic: (StartA < EndB) and (EndA > StartB)
-        return requestedStart < existingEnd && requestedEnd > existingStart
+        const overlap = requestedStart < existingEnd && requestedEnd > existingStart
+        if (overlap) {
+          console.log(`Room ${room.name} has overlap with checkin ${checkin.id}`)
+        }
+        return overlap
       })
 
       return !hasOverlap
     })
+
+    console.log(`Found ${rooms.value.length} available rooms`)
+    rooms.value = rooms.value.sort((a, b) => (a.name || '').localeCompare(b.name || ''))
   } catch (error) {
-    console.error('Error fetching available rooms:', error)
+    console.error('CRITICAL: Error fetching available rooms:', error)
   }
 }
 
