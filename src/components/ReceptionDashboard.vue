@@ -997,6 +997,16 @@ const openExtendModal = async (room) => {
 
 const confirmExtension = async () => {
   if (!selectedRoomToExtend.value || !currentCheckin.value) return
+
+  // Date validation: Ensure new check-out is after check-in
+  const checkInDate = new Date(currentCheckin.value.checkInDate)
+  const newCheckOutDate = new Date(extensionForm.value.newCheckOut)
+  
+  if (newCheckOutDate <= checkInDate) {
+    alert('New check-out date must be after check-in date')
+    return
+  }
+
   extending.value = true
   try {
     // Update Checkin document
@@ -1183,15 +1193,38 @@ const fetchUserData = async () => {
   try {
     const auth = getAuth()
     currentUser.value = auth.currentUser
-    
-   
-    const userDoc = await getDoc(doc(db, 'staffs', currentUser.value.uid))
-    if (!userDoc.exists()) return
+    if (!currentUser.value) return
 
-    const userData = userDoc.data()
+    // 1. Try fetching from 'staffs'
+    let userDoc = await getDoc(doc(db, 'staffs', currentUser.value.uid))
+    let userData = null
+    
+    if (userDoc.exists()) {
+      userData = userDoc.data()
+    } else {
+      // 2. Try fetching from 'users' (Super Admin)
+      userDoc = await getDoc(doc(db, 'users', currentUser.value.uid))
+      if (userDoc.exists()) {
+        userData = userDoc.data()
+      }
+    }
+
+    if (!userData) {
+      console.error("User not found in 'staffs' or 'users' collections")
+      return
+    }
+
+    // Get hotel IDs
     const hotelIds = Array.isArray(userData.hotelIds) 
       ? userData.hotelIds 
       : userData.hotelId ? [userData.hotelId] : []
+
+    // If no assigned hotels and it's a superadmin, check URL params
+    const urlParams = new URLSearchParams(window.location.search)
+    const urlHotelId = urlParams.get('hotelId')
+    if (hotelIds.length === 0 && urlHotelId) {
+      hotelIds.push(urlHotelId)
+    }
 
     // Fetch hotel details
     const hotelPromises = hotelIds.map(id => getDoc(doc(db, 'Hotels', id)))
@@ -1201,7 +1234,14 @@ const fetchUserData = async () => {
       .filter(snap => snap.exists())
       .map(snap => ({ id: snap.id, ...snap.data() }))
     
-    currentHotelId.value = assignedHotels.value[0]?.id || ''
+    // Set current hotel (prioritize URL param if present and allowed)
+    if (urlHotelId && assignedHotels.value.some(h => h.id === urlHotelId)) {
+      currentHotelId.value = urlHotelId
+    } else {
+      currentHotelId.value = assignedHotels.value[0]?.id || ''
+    }
+    
+    console.log("Logged in as:", userData.role, "| Assigned hotels:", assignedHotels.value.length, "| Current hotel:", currentHotelId.value)
   } catch (error) {
     console.error("Error fetching user data:", error)
   }
@@ -1218,13 +1258,14 @@ const fetchCheckins = async () => {
 
   loading.value = true
   try {
-    // Use hotelId for filtering
     const checkinsQuery = query(
       collection(db, 'Checkins'),
       where('hotelId', '==', currentHotelId.value)
     )
     
     const checkinsSnapshot = await getDocs(checkinsQuery)
+    console.log(`Fetched ${checkinsSnapshot.docs.length} checkins for hotel ${currentHotelId.value}`)
+    
     guests.value = checkinsSnapshot.docs.map(doc => {
       const data = doc.data()
       return { 
@@ -1282,6 +1323,15 @@ const createVisitorAccess = async () => {
     return
   }
 
+  // Date validation: Ensure expiry is after visit date
+  const visitDate = new Date(newVisitor.value.visitDateTime)
+  const expiryDate = new Date(newVisitor.value.expiryDateTime)
+  
+  if (expiryDate <= visitDate) {
+    alert('Expiry date must be after visit date')
+    return
+  }
+
   try {
     visitorLoading.value = true
     const visitorData = {
@@ -1324,6 +1374,15 @@ const createVisitorAccess = async () => {
 const createManualCheckin = async () => {
   if (!manualCheckinForm.value.guestName || !manualCheckinForm.value.phone || !manualCheckinForm.value.roomId || !manualCheckinForm.value.checkInDate || !manualCheckinForm.value.checkOutDate) {
     alert('Please fill in all required fields')
+    return
+  }
+
+  // Date validation: Ensure check-out is after check-in
+  const checkInDate = new Date(manualCheckinForm.value.checkInDate)
+  const checkOutDate = new Date(manualCheckinForm.value.checkOutDate)
+  
+  if (checkOutDate <= checkInDate) {
+    alert('Check-out date must be after check-in date')
     return
   }
 
@@ -1837,14 +1896,24 @@ const statusClass = (status) => {
 // Lifecycle
 const fetchRooms = async () => {
   if (!currentHotelId.value) {
+    console.warn('fetchRooms skipped: currentHotelId is empty')
     rooms.value = []
     return
   }
   roomLoading.value = true
   try {
+    console.log(`Fetching rooms for hotelId: "${currentHotelId.value}"`)
     const q = query(collection(db, 'Rooms'), where('hotelId', '==', currentHotelId.value))
     const snapshot = await getDocs(q)
-    rooms.value = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }))
+    console.log(`Found ${snapshot.docs.length} rooms for hotel ${currentHotelId.value}`)
+    
+    rooms.value = snapshot.docs.map(doc => {
+      const data = doc.data()
+      if (data.hotelId !== currentHotelId.value) {
+        console.warn(`Room ${doc.id} has mismatching hotelId: expected ${currentHotelId.value}, got ${data.hotelId}`)
+      }
+      return { id: doc.id, ...data }
+    })
   } catch (error) {
     console.error('Error fetching rooms:', error)
   } finally {
