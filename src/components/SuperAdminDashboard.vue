@@ -2983,15 +2983,25 @@ const createStaff = async () => {
     )
     const user = userCredential.user
     
-    // Get the current hotel ID from URL
+    // Get the hotel ID to assign
+    // 1. From URL param
+    // 2. From current room filter (if not 'all')
+    // 3. From first available hotel
     const urlParams = new URLSearchParams(window.location.search)
-    const currentHotelId = urlParams.get('hotelId')
+    let hotelIdToAssign = urlParams.get('hotelId') || 
+                          (roomHotelFilter.value !== 'all' ? roomHotelFilter.value : '') || 
+                          (hotels.value[0]?.id || '')
+
+    if (!hotelIdToAssign) {
+      alert('Please select or filter by a hotel before creating staff.')
+      return
+    }
     
     await setDoc(doc(db, 'staffs', user.uid), {
       uid: user.uid,
       email: staffForm.value.email,
       role: staffForm.value.role,
-      hotelIds: [currentHotelId],
+      hotelIds: [hotelIdToAssign],
       createdAt: Timestamp.now(),
       createdBy: currentUser.uid, 
       createdByEmail: currentUser.email
